@@ -7,75 +7,80 @@ let cloneStartTime = null;
 let mask = null;
 
 // ----------------------
-// Trained gesture model
+// Rule-based gesture detector (no model file needed)
+// Detects the Shadow Clone Jutsu hand seal using MediaPipe landmark geometry
 // ----------------------
-let gestureModel = null;
 
-async function loadGestureModel() {
-  try {
-    gestureModel = await tf.loadLayersModel("gesture-model.json");
-    console.log("Gesture model loaded");
-  } catch (e) {
-    console.error("Failed to load gesture model:", e);
-  }
+// Returns true if a finger tip is clearly above its MCP knuckle (finger is extended up)
+function isExtended(lm, tip, pip, mcp) {
+  return lm[tip].y < lm[pip].y && lm[pip].y < lm[mcp].y;
 }
 
-function normalizeHand(lm) {
-  const w = lm[0];
-  const mcp = lm[9];
-  const scale =
-    Math.sqrt(
-      (mcp.x - w.x) ** 2 + (mcp.y - w.y) ** 2 + (mcp.z - w.z) ** 2
-    ) || 1;
-
-  const out = [];
-  for (let i = 0; i < 21; i++) {
-    out.push((lm[i].x - w.x) / scale);
-    out.push((lm[i].y - w.y) / scale);
-    out.push((lm[i].z - w.z) / scale);
-  }
-  return out;
+// Returns true if the fingertip has curled below the MCP knuckle
+function isCurled(lm, tip, mcp) {
+  return lm[tip].y > lm[mcp].y;
 }
 
-//change the threshold number to your preferance! 
-function predictGesture(right, left, threshold = 0.999) {
-  if (!gestureModel || !right || !left) return false;
+// change threshold (0–1) to make trigger easier (lower) or harder (higher)
+function predictGesture(right, left, threshold = 0.85) {
+  if (!right || !left) return false;
 
-  const input = tf.tensor2d([
-    [...normalizeHand(right), ...normalizeHand(left)],
-  ]);
-  const prob = gestureModel.predict(input).dataSync()[0];
-  input.dispose();
+  // Index fingers pointing up on both hands
+  const rightIndexUp = isExtended(right, 8, 7, 5);
+  const leftIndexUp = isExtended(left, 8, 7, 5);
+
+  // Middle, ring, pinky curled on both hands
+  const rightMidCurled = isCurled(right, 12, 9);
+  const rightRingCurled = isCurled(right, 16, 13);
+  const rightPinkyCurled = isCurled(right, 20, 17);
+  const leftMidCurled = isCurled(left, 12, 9);
+  const leftRingCurled = isCurled(left, 16, 13);
+  const leftPinkyCurled = isCurled(left, 20, 17);
+
+  // Wrists close together (normalised coords 0-1)
+  const wristDist = Math.hypot(right[0].x - left[0].x, right[0].y - left[0].y);
+  const handsClose = wristDist < 0.35;
+
+  // Index fingertips close or crossing
+  const indexDist = Math.hypot(right[8].x - left[8].x, right[8].y - left[8].y);
+  const indexClose = indexDist < 0.18;
+
+  const conditions = [
+    rightIndexUp, leftIndexUp,
+    rightMidCurled, rightRingCurled, rightPinkyCurled,
+    leftMidCurled, leftRingCurled, leftPinkyCurled,
+    handsClose, indexClose,
+  ];
+
+  const score = conditions.filter(Boolean).length / conditions.length;
 
   const confidenceEl = document.querySelector(".confidence");
-  if (confidenceEl) confidenceEl.textContent = (prob * 100).toFixed(1) + "%";
+  if (confidenceEl) confidenceEl.textContent = (score * 100).toFixed(1) + "%";
 
-  return prob > threshold;
+  return score >= threshold;
 }
-
-loadGestureModel();
 
 // ----------------------
 // Custom clones
 // ----------------------
 //feel free to play around with the clone positions, sizes, and delay time
 const customClones = [
-  { x: -100, y: 100, scale: 0.9,  delay: 1000, smokeSpawned: false },
-  { x:  120, y: 100, scale: 0.85, delay: 1150, smokeSpawned: false },
-  { x: -180, y: 140, scale: 0.8,  delay: 1300, smokeSpawned: false },
+  { x: -100, y: 100, scale: 0.9, delay: 1000, smokeSpawned: false },
+  { x: 120, y: 100, scale: 0.85, delay: 1150, smokeSpawned: false },
+  { x: -180, y: 140, scale: 0.8, delay: 1300, smokeSpawned: false },
   { x: -140, y: 140, scale: 0.45, delay: 1320, smokeSpawned: false },
-  { x:  180, y: 160, scale: 0.7,  delay: 1450, smokeSpawned: false },
-  { x:  140, y: 160, scale: 0.4,  delay: 1470, smokeSpawned: false },
-  { x: -250, y: 140, scale: 0.7,  delay: 1600, smokeSpawned: false },
+  { x: 180, y: 160, scale: 0.7, delay: 1450, smokeSpawned: false },
+  { x: 140, y: 160, scale: 0.4, delay: 1470, smokeSpawned: false },
+  { x: -250, y: 140, scale: 0.7, delay: 1600, smokeSpawned: false },
   { x: -220, y: 140, scale: 0.35, delay: 1620, smokeSpawned: false },
-  { x:  260, y: 160, scale: 0.65, delay: 1750, smokeSpawned: false },
-  { x: -100, y: 150, scale: 0.6,  delay: 2500, smokeSpawned: false },
-  { x:  100, y: 150, scale: 0.6,  delay: 2650, smokeSpawned: false },
-  { x: -120, y:  70, scale: 0.55, delay: 2800, smokeSpawned: false },
-  { x:  100, y:  70, scale: 0.5,  delay: 2950, smokeSpawned: false },
-  { x: -200, y:  85, scale: 0.55, delay: 3100, smokeSpawned: false },
-  { x:  230, y:  85, scale: 0.5,  delay: 3250, smokeSpawned: false },
-  { x: -280, y: 100, scale: 0.4,  delay: 3400, smokeSpawned: false },
+  { x: 260, y: 160, scale: 0.65, delay: 1750, smokeSpawned: false },
+  { x: -100, y: 150, scale: 0.6, delay: 2500, smokeSpawned: false },
+  { x: 100, y: 150, scale: 0.6, delay: 2650, smokeSpawned: false },
+  { x: -120, y: 70, scale: 0.55, delay: 2800, smokeSpawned: false },
+  { x: 100, y: 70, scale: 0.5, delay: 2950, smokeSpawned: false },
+  { x: -200, y: 85, scale: 0.55, delay: 3100, smokeSpawned: false },
+  { x: 230, y: 85, scale: 0.5, delay: 3250, smokeSpawned: false },
+  { x: -280, y: 100, scale: 0.4, delay: 3400, smokeSpawned: false },
 ];
 
 // ----------------------
@@ -174,7 +179,7 @@ holistic.onResults((res) => {
   const person = grabPerson();
 
   // Trigger clones once via trained model
-  if (!clonesTriggered && gestureModel) {
+  if (!clonesTriggered) {
     if (predictGesture(res.rightHandLandmarks, res.leftHandLandmarks)) {
       clonesTriggered = true;
       cloneStartTime = performance.now();
@@ -247,11 +252,11 @@ function grabPerson() {
 // finger skeelton
 // ----------------------
 const FINGER_INDICES = {
-  thumb:  [0, 1, 2, 3, 4],
-  index:  [0, 5, 6, 7, 8],
+  thumb: [0, 1, 2, 3, 4],
+  index: [0, 5, 6, 7, 8],
   middle: [0, 9, 10, 11, 12],
-  ring:   [0, 13, 14, 15, 16],
-  pinky:  [0, 17, 18, 19, 20],
+  ring: [0, 13, 14, 15, 16],
+  pinky: [0, 17, 18, 19, 20],
 };
 
 function drawFingerSkeleton(lm) {
